@@ -1,0 +1,1 @@
+## `frdg` - The **F**ast **R**andom **N**umber **G**enerator
