@@ -1,5 +1,7 @@
 # `frdg` - The **F**ast **R**andom **D**istribution **G**enerator
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
 Work in progress
 
 A fast random number generator based on the Xoshiro256++ algorithm, for an eventual port to Python.
