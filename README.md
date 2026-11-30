@@ -4,7 +4,7 @@
 
 Work in progress
 
-A fast random number generator based on the Xoshiro256++ algorithm, for an eventual port to Python.
+A fast, reproducible random distribution generator based on the Xoshiro256++ algorithm, for an eventual port to Python.
 
 ### Planned Functionality for version 0.1.0:
 
