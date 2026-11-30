@@ -3,7 +3,8 @@
 mod correlated;
 pub mod engine;
 mod normal;
-mod uniform;
+/// Uniform distributions generated from the 64-bit engine.
+pub mod uniform;
 
 pub use engine::{RandomState, next_b64, random, random_fill};
 //pub use uniform::{uniform, uniform_fill, UniformSample};

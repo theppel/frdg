@@ -149,7 +149,7 @@ pub fn next_b64 (state: &mut RandomState) -> u64 {
 pub fn random (n:usize, state:&mut RandomState) -> Vec<u64> {
     // initialise the output
     let mut out = vec![0u64; n];
-    // rill up the output
+    // fill up the output
     random_fill(&mut out, state);
     // return the output
     out
