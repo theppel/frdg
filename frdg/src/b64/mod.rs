@@ -1,6 +1,9 @@
 //! Functions making use of a 64-bit Xoshiro256++ algorithm
 
 mod correlated;
+/// The basic engine for generating random numbers
+/// 
+/// Functions generate unsigned 64-bit integers that are used and transformed by other functions in the package
 pub mod engine;
 mod normal;
 /// Uniform distributions generated from the 64-bit engine.
