@@ -8,7 +8,7 @@ A fast, reproducible random distribution generator based on the Xoshiro256++ alg
 
 ### Planned Functionality for version 0.1.0:
 
-- [ ] Random uniform
+- [x] Random uniform
 - [ ] Random normal
 - [ ] Correlated normal data
   - [ ] From a vector of correlations
