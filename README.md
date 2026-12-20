@@ -24,7 +24,7 @@ Current approximate benchmarks against numpy (based on functions in a private re
 | Normal                   | 1.67                                | 1.60                                | 7.56        | 4.7x        |
 | Correlated (4 variables) | 16.7                                | -                                   | 33.5        | 2.0x        |
 
-For 100,000 iterations of generating 10,000 numbers on my own computer (12^th^ gen core i5-1235U × 12) on a single P thread
+For 100,000 iterations of generating 10,000 numbers on my own computer (12<sup>th^</sup> gen core i5-1235U × 12) on a single P thread
 
 `numpy` estimations based on the fastest version of `numpy.Generator` using either `PCG64`, `PCG64DXSM`, `SFC64`, `Philox`, and `MT19937`.
 
