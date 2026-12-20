@@ -10,6 +10,8 @@ pub enum ParamError {
     UnboundedRange,
     /// A bound or parameter is NaN or infinite.
     NotFinite,
+    /// A scale parameter, such as a standard deviation, is negative.
+    NegativeScale,
     /// The state is all zeros. xoshiro cannot leave that state.
     ZeroState,
 }
@@ -20,6 +22,7 @@ impl fmt::Display for ParamError {
             Self::EmptyRange => "range is empty: lower bound must be below upper bound",
             Self::UnboundedRange => "range must have both a lower and an upper bound",
             Self::NotFinite => "parameter must be finite (not NaN or infinity)",
+            Self::NegativeScale => "scale parameter must be non-negative",
             Self::ZeroState => "state must not be all zeros",
         })
     }

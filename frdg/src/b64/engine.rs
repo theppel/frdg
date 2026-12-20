@@ -147,11 +147,13 @@ pub fn next_b64 (state: &mut RandomState) -> u64 {
 /// assert_eq!(rand1, rand3);
 /// ```
 pub fn random (n:usize, state:&mut RandomState) -> Vec<u64> {
-    // initialise the output
-    let mut out = vec![0u64; n];
-    // fill up the output
-    random_fill(&mut out, state);
-    // return the output
+    // reserve the exact capacity, then push each value once
+    let mut out = Vec::with_capacity(n);
+    let mut local = state.clone();
+    for _ in 0..n {
+        out.push(next_b64(&mut local));
+    }
+    *state = local;
     out
 }
 
@@ -195,5 +197,18 @@ mod tests {
         let state = RandomState::from_seed(42);
         assert_eq!(state.state, [13679457532755275413, 2949826092126892291,
                             5139283748462763858, 6349198060258255764]);
+    }
+
+    #[test]
+    fn random_matches_random_fill() {
+        let mut a = RandomState::from_seed(7);
+        let values = random(256, &mut a);
+
+        let mut b = RandomState::from_seed(7);
+        let mut buffer = [0u64; 256];
+        random_fill(&mut buffer, &mut b);
+
+        assert_eq!(values, buffer);
+        assert_eq!(a, b);
     }
 }

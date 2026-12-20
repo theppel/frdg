@@ -20,6 +20,18 @@ pub trait UniformSample: Sealed + Copy {
             *value = Self::next(min, max, state);
         }
     }
+
+    /// Builds a vector of `n` values using the already-validated bounds.
+    #[inline]
+    fn make_vec(n: usize, min: Self, max: Self, state: &mut RandomState) -> Vec<Self> {
+        let mut out = Vec::with_capacity(n);
+        let mut local = state.clone();
+        for _ in 0..n {
+            out.push(Self::next(min, max, &mut local));
+        }
+        *state = local;
+        out
+    }
 }
 
 /// Fills a mutable reference to a vector, array, or slice with values drawn uniformly between `min` and `max`.
@@ -83,14 +95,11 @@ pub fn uniform<T: UniformSample>(
     max: T,
     state: &mut RandomState,
 ) -> Result<Vec<T>, ParamError> {
-    // creates a mutable vector of size n where every value is the min
-    let mut out = vec![min; n];
+    // validates the bounds before allocating or touching the state
+    T::validate_bounds(min, max)?;
 
-    // modifies the vector using fill - returns a ParamError if min > max or bounds are non-finite
-    uniform_fill(&mut out, min, max, state)?;
-
-    // returns the out vector wrapped in an Ok() result
-    Ok(out)
+    // builds the vector with one reservation and a push per value
+    Ok(T::make_vec(n, min, max, state))
 }
 
 // a helper function to find the next u64
@@ -127,6 +136,43 @@ where
             *value = convert(bounded(range, state));
         }
     }
+}
+
+// push-based counterpart to fill_offsets for building a new vector
+#[inline]
+fn push_offsets<T, F>(n: usize, range: u64, state: &mut RandomState, mut convert: F) -> Vec<T>
+where
+    F: FnMut(u64) -> T,
+{
+    let mut out = Vec::with_capacity(n);
+    let mut local = state.clone();
+
+    if range == 1 {
+        for _ in 0..n {
+            // Preserve the state advancement of the generic bounded path.
+            let _ = engine::next_b64(&mut local);
+            out.push(convert(0));
+        }
+    } else if range.is_power_of_two() {
+        let shift = 64 - range.trailing_zeros();
+
+        for _ in 0..n {
+            out.push(convert(engine::next_b64(&mut local) >> shift));
+        }
+    } else {
+        let threshold = range.wrapping_neg() % range;
+
+        for _ in 0..n {
+            let mut product = (engine::next_b64(&mut local) as u128) * (range as u128);
+            while (product as u64) < threshold {
+                product = (engine::next_b64(&mut local) as u128) * (range as u128);
+            }
+            out.push(convert((product >> 64) as u64));
+        }
+    }
+
+    *state = local;
+    out
 }
 
 // a helper function for when min and max are specified
@@ -192,6 +238,13 @@ macro_rules! impl_unsigned_uniform_sample {
                     let range = max as u64 - min + 1;
                     fill_offsets(out, range, state, |offset| (min + offset) as Self);
                 }
+
+                #[inline]
+                fn make_vec(n: usize, min: Self, max: Self, state: &mut RandomState) -> Vec<Self> {
+                    let min = min as u64;
+                    let range = max as u64 - min + 1;
+                    push_offsets(n, range, state, |offset| (min + offset) as Self)
+                }
             }
         )+
     };
@@ -224,6 +277,21 @@ impl UniformSample for u64 {
             fill_offsets(out, max - min + 1, state, |offset| min + offset);
         }
     }
+
+    #[inline]
+    fn make_vec(n: usize, min: Self, max: Self, state: &mut RandomState) -> Vec<Self> {
+        if min == 0 && max == u64::MAX {
+            let mut out = Vec::with_capacity(n);
+            let mut local = state.clone();
+            for _ in 0..n {
+                out.push(engine::next_b64(&mut local));
+            }
+            *state = local;
+            out
+        } else {
+            push_offsets(n, max - min + 1, state, |offset| min + offset)
+        }
+    }
 }
 
 impl UniformSample for i32 {
@@ -253,6 +321,18 @@ impl UniformSample for i32 {
         fill_offsets(out, range, state, |offset| {
             min.wrapping_add(offset as u32) as i32
         });
+    }
+
+    #[inline]
+    fn make_vec(n: usize, min: Self, max: Self, state: &mut RandomState) -> Vec<Self> {
+        let ordered_min = ((min as u32) ^ (1 << 31)) as u64;
+        let ordered_max = ((max as u32) ^ (1 << 31)) as u64;
+        let range = ordered_max - ordered_min + 1;
+        let min = min as u32;
+
+        push_offsets(n, range, state, |offset| {
+            min.wrapping_add(offset as u32) as i32
+        })
     }
 }
 
@@ -288,6 +368,26 @@ impl UniformSample for i64 {
             fill_offsets(out, range, state, |offset| min.wrapping_add(offset) as i64);
         }
     }
+
+    #[inline]
+    fn make_vec(n: usize, min: Self, max: Self, state: &mut RandomState) -> Vec<Self> {
+        let ordered_min = (min as u64) ^ (1 << 63);
+        let ordered_max = (max as u64) ^ (1 << 63);
+
+        if ordered_min == 0 && ordered_max == u64::MAX {
+            let mut out = Vec::with_capacity(n);
+            let mut local = state.clone();
+            for _ in 0..n {
+                out.push((engine::next_b64(&mut local) ^ (1 << 63)) as i64);
+            }
+            *state = local;
+            out
+        } else {
+            let range = ordered_max - ordered_min + 1;
+            let min = min as u64;
+            push_offsets(n, range, state, |offset| min.wrapping_add(offset) as i64)
+        }
+    }
 }
 
 /*
@@ -308,7 +408,15 @@ impl UniformSample for f32 {
 
     #[inline]
     fn next(min: Self, max: Self, state: &mut RandomState) -> Self {
-        min + ((engine::next_b64(state) >> 40) as f32 * F32_SCALE) * (max - min)
+        let range = max - min;
+        let scaled_range = range * F32_SCALE;
+
+        if min == -max && scaled_range.is_normal() {
+            // symmetric range: signed mantissa lands in [-1, 1) around zero
+            ((engine::next_b64(state) as i64) >> 40) as f32 * scaled_range
+        } else {
+            min + ((engine::next_b64(state) >> 40) as f32 * F32_SCALE) * range
+        }
     }
 
     #[inline]
@@ -316,7 +424,11 @@ impl UniformSample for f32 {
         let range = max - min;
         let scaled_range = range * F32_SCALE;
 
-        if scaled_range.is_normal() || range == 0.0 {
+        if min == -max && scaled_range.is_normal() {
+            for value in out {
+                *value = ((engine::next_b64(state) as i64) >> 40) as f32 * scaled_range;
+            }
+        } else if scaled_range.is_normal() || range == 0.0 {
             for value in out {
                 *value = min + (engine::next_b64(state) >> 40) as f32 * scaled_range;
             }
@@ -325,6 +437,31 @@ impl UniformSample for f32 {
                 *value = min + ((engine::next_b64(state) >> 40) as f32 * F32_SCALE) * range;
             }
         }
+    }
+
+    #[inline]
+    fn make_vec(n: usize, min: Self, max: Self, state: &mut RandomState) -> Vec<Self> {
+        let range = max - min;
+        let scaled_range = range * F32_SCALE;
+        let mut out = Vec::with_capacity(n);
+        let mut local = state.clone();
+
+        if min == -max && scaled_range.is_normal() {
+            for _ in 0..n {
+                out.push(((engine::next_b64(&mut local) as i64) >> 40) as f32 * scaled_range);
+            }
+        } else if scaled_range.is_normal() || range == 0.0 {
+            for _ in 0..n {
+                out.push(min + (engine::next_b64(&mut local) >> 40) as f32 * scaled_range);
+            }
+        } else {
+            for _ in 0..n {
+                out.push(min + ((engine::next_b64(&mut local) >> 40) as f32 * F32_SCALE) * range);
+            }
+        }
+
+        *state = local;
+        out
     }
 }
 
@@ -336,7 +473,15 @@ impl UniformSample for f64 {
 
     #[inline]
     fn next(min: Self, max: Self, state: &mut RandomState) -> Self {
-        min + ((engine::next_b64(state) >> 11) as f64 * F64_SCALE) * (max - min)
+        let range = max - min;
+        let scaled_range = range * F64_SCALE;
+
+        if min == -max && scaled_range.is_normal() {
+            // symmetric range: signed mantissa lands in [-1, 1) around zero
+            ((engine::next_b64(state) as i64) >> 11) as f64 * scaled_range
+        } else {
+            min + ((engine::next_b64(state) >> 11) as f64 * F64_SCALE) * range
+        }
     }
 
     #[inline]
@@ -344,7 +489,11 @@ impl UniformSample for f64 {
         let range = max - min;
         let scaled_range = range * F64_SCALE;
 
-        if scaled_range.is_normal() || range == 0.0 {
+        if min == -max && scaled_range.is_normal() {
+            for value in out {
+                *value = ((engine::next_b64(state) as i64) >> 11) as f64 * scaled_range;
+            }
+        } else if scaled_range.is_normal() || range == 0.0 {
             for value in out {
                 *value = min + (engine::next_b64(state) >> 11) as f64 * scaled_range;
             }
@@ -353,6 +502,31 @@ impl UniformSample for f64 {
                 *value = min + ((engine::next_b64(state) >> 11) as f64 * F64_SCALE) * range;
             }
         }
+    }
+
+    #[inline]
+    fn make_vec(n: usize, min: Self, max: Self, state: &mut RandomState) -> Vec<Self> {
+        let range = max - min;
+        let scaled_range = range * F64_SCALE;
+        let mut out = Vec::with_capacity(n);
+        let mut local = state.clone();
+
+        if min == -max && scaled_range.is_normal() {
+            for _ in 0..n {
+                out.push(((engine::next_b64(&mut local) as i64) >> 11) as f64 * scaled_range);
+            }
+        } else if scaled_range.is_normal() || range == 0.0 {
+            for _ in 0..n {
+                out.push(min + (engine::next_b64(&mut local) >> 11) as f64 * scaled_range);
+            }
+        } else {
+            for _ in 0..n {
+                out.push(min + ((engine::next_b64(&mut local) >> 11) as f64 * F64_SCALE) * range);
+            }
+        }
+
+        *state = local;
+        out
     }
 }
 
@@ -501,4 +675,63 @@ mod tests {
 
         assert_eq!(values, vec![expected]);
     }
+
+    fn check_vec_matches_fill<T: UniformSample + PartialEq + std::fmt::Debug>(min: T, max: T) {
+        let mut vec_state = RandomState::from_seed(17);
+        let values = uniform::<T>(257, min, max, &mut vec_state).unwrap();
+
+        let mut fill_state = RandomState::from_seed(17);
+        let mut buffer = vec![min; 257];
+        uniform_fill(&mut buffer, min, max, &mut fill_state).unwrap();
+
+        assert_eq!(values, buffer);
+        assert_eq!(vec_state, fill_state);
+    }
+
+    #[test]
+    fn vectors_match_fill_and_state() {
+        check_vec_matches_fill(1u32, 256);
+        check_vec_matches_fill(5u32, 20);
+        check_vec_matches_fill(7u32, 7);
+        check_vec_matches_fill(-50i32, 50);
+        check_vec_matches_fill(0u64, u64::MAX);
+        check_vec_matches_fill(i64::MIN, i64::MAX);
+        check_vec_matches_fill(-2.5f64, 7.5);
+        check_vec_matches_fill(-1.0f64, 1.0);
+        check_vec_matches_fill(-2.5f32, 7.5);
+        check_vec_matches_fill(-1.0f32, 1.0);
+    }
+
+    #[test]
+    fn symmetric_floats_use_signed_mantissa() {
+        let mut expected_state = RandomState::from_seed(42);
+        let expected_f64: Vec<f64> = (0..100)
+            .map(|_| {
+                ((engine::next_b64(&mut expected_state) as i64) >> 11) as f64 * (2.0 * F64_SCALE)
+            })
+            .collect();
+        let mut state = RandomState::from_seed(42);
+        let values_f64 = uniform::<f64>(100, -1.0, 1.0, &mut state).unwrap();
+        assert_eq!(values_f64, expected_f64);
+        assert_eq!(state, expected_state);
+        assert!(values_f64.iter().all(|&v| (-1.0..1.0).contains(&v)));
+
+        let mut expected_state = RandomState::from_seed(42);
+        let expected_f32: Vec<f32> = (0..100)
+            .map(|_| {
+                ((engine::next_b64(&mut expected_state) as i64) >> 40) as f32 * (2.0 * F32_SCALE)
+            })
+            .collect();
+        let mut state = RandomState::from_seed(42);
+        let values_f32 = uniform::<f32>(100, -1.0, 1.0, &mut state).unwrap();
+        assert_eq!(values_f32, expected_f32);
+        assert_eq!(state, expected_state);
+        assert!(values_f32.iter().all(|&v| (-1.0..1.0).contains(&v)));
+    }
+}
+
+// a helper function for normal distributions
+#[inline]
+pub(crate) fn next_f64(state: &mut RandomState) -> f64 {
+    (engine::next_b64(state) >> 11) as f64 * F64_SCALE
 }
