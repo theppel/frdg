@@ -19,14 +19,14 @@ Current approximate benchmarks against numpy (based on functions in a private re
 
 | Distribution             |                            | `frdg` - easiest (s) | `frdg` - fastest (s) | `numpy` (s) | Improvement  |
 | -------------------------|--------------------------- | -------------------- | -------------------- | ----------- | ------------ |
-| Uniform (Integers)       |                            | 0.98                 | 0.98                 | 1.93        | 1.97x        |
-| Uniform (Floats)         |                            | 1.03                 | 0.94                 | 1.55        | 1.50 - 1.65x |
+| Uniform (Integers)       |                            | 0.98                 | 0.98                 | 1.93        | 1.91x        |
+| Uniform (Floats)         |                            | 1.03                 | 0.94                 | 1.27        | 1.35x        |
 | Normal                   |                            | 1.67                 | 1.60                 | 6.92        | 4.14 - 4.33x |
-| Correlated (4 variables) | From Correlations          | 13.41                | 12.90                | 55.15       | 4.11 - 4.28x |
-|                          | From Covariances           | 13.40                | 12.91                | 49.24       | 3.67 - 3.81x |
-|                          | From Correlation Matrix    | 13.41                | 12.91                | 54.94       | 4.10 - 4.26x |
-|                          | From Covariance Matrix     | 13.40                | 12.91                | 49.01       | 3.66 - 3.80x |
-|                          | From Pre-Decomposed Matrix | 13.40                | 12.88                | 42.62       | 3.18 - 3.31x |
+| Correlated (4 variables) | From Correlations          | 8.24                 | 7.68                 | 32.45       | 3.94 - 4.23x |
+|                          | From Covariances           | 8.26                 | 7.74                 | 33.49       | 4.05 - 4.33x |
+|                          | From Correlation Matrix    | 8.26                 | 7.66                 | 33.67       | 4.08 - 4.40x |
+|                          | From Covariance Matrix     | 8.24                 | 7.68                 | 33.28       | 4.04 - 4.33x |
+|                          | From Pre-Decomposed Matrix | 8.23                 | 7.65                 | 32.55       | 3.96 - 4.25x |
 
 For 100,000 iterations of generating 10,000 numbers on my own computer (12<sup>th</sup> gen core i5-1235U × 12) on a single P thread
 
