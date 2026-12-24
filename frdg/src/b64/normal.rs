@@ -13,15 +13,41 @@ const TWO52: f64 = (1u64 << 52) as f64;
 /// This trait is sealed - it is implemented for `u32`, `u64`, `i32`, `i64`,
 /// `f32`, and `f64`.
 pub trait NormalSample: Sealed + Copy {
+    /// Validates a mean parameter.
+    ///
+    /// Returns `ParamError::NotFinite` when a float mean is not finite.
+    fn validate_mean(mean: Self) -> Result<(), ParamError>;
+
+    /// Validates a standard-deviation parameter.
+    ///
+    /// Returns `ParamError::NotFinite` when a float scale is not finite, and
+    /// `ParamError::NegativeScale` when it is negative.
+    fn validate_scale(sd: Self) -> Result<(), ParamError>;
+
     /// Validates the distribution parameters.
     ///
     /// Returns `ParamError::NotFinite` when `mean` or `sd` is not finite
     /// (floats only), and `ParamError::NegativeScale` when `sd` is negative.
-    fn validate_params(mean: Self, sd: Self) -> Result<(), ParamError>;
+    #[inline]
+    fn validate_params(mean: Self, sd: Self) -> Result<(), ParamError> {
+        Self::validate_mean(mean)?;
+        Self::validate_scale(sd)
+    }
+
+    /// Converts a standard-normal value to this output type using `f64`
+    /// parameters. This is used by correlated sampling, where the correlated
+    /// value and scale are computed as `f64`s.
+    fn from_std_f64(z: f64, mean: f64, sd: f64) -> Self;
+
+    /// Converts this value to `f64` for validation and matrix construction.
+    fn as_f64(self) -> f64;
 
     /// Produces one value from the normal distribution with mean `mean` and
     /// standard deviation `sd`.
-    fn next(mean: Self, sd: Self, tab: &Tables, state: &mut RandomState) -> Self;
+    #[inline]
+    fn next(mean: Self, sd: Self, tab: &Tables, state: &mut RandomState) -> Self {
+        Self::from_std_f64(next_std(tab, state), mean.as_f64(), sd.as_f64())
+    }
 
     /// Fills a slice with values from the normal distribution with mean `mean`
     /// and standard deviation `sd`.
@@ -77,6 +103,29 @@ pub fn normal_fill<T: NormalSample>(
 
     // returns an Ok state
     Ok(())
+}
+
+/// Returns one value drawn from a normal distribution with mean `mean` and
+/// standard deviation `sd`.
+///
+/// This is the single-value counterpart to [`normal`] and [`normal_fill`].
+/// The type is selected via a turbofish.
+///
+/// # Examples:
+///
+/// ```
+/// use frdg::b64::{normal, engine::RandomState};
+///
+/// let mut state = RandomState::from_seed(42);
+/// let value = normal::next::<f64>(0.0, 1.0, &mut state).unwrap();
+/// ```
+pub fn next<T: NormalSample>(
+    mean: T,
+    sd: T,
+    state: &mut RandomState,
+) -> Result<T, ParamError> {
+    T::validate_params(mean, sd)?;
+    Ok(T::next(mean, sd, &TABLES, state))
 }
 
 /// Returns `n` values drawn from a normal distribution with mean `mean` and
@@ -212,11 +261,11 @@ impl Default for Tables {
 }
 
 // shared read-only tables - constructed by the compiler, not per call
-static TABLES: Tables = Tables::new();
+pub(crate) static TABLES: Tables = Tables::new();
 
 // one standard-normal draw from the ziggurat, shared by every output type.
 #[inline]
-fn next_std(tab: &Tables, state: &mut RandomState) -> f64 {
+pub(crate) fn next_std(tab: &Tables, state: &mut RandomState) -> f64 {
     loop {
         // ONE rng call. low 8 bits = layer, top 53 bits = signed uniform.
         let bits = engine::next_b64(state);
@@ -237,61 +286,60 @@ fn next_std(tab: &Tables, state: &mut RandomState) -> f64 {
     }
 }
 
-// validates a pair of float parameters for the normal distribution
-fn validate_float_params<T: FloatParams>(mean: T, sd: T) -> Result<(), ParamError> {
-    if !mean.is_finite() || !sd.is_finite() {
-        Err(ParamError::NotFinite)
-    } else if sd < T::ZERO {
-        Err(ParamError::NegativeScale)
-    } else {
-        Ok(())
-    }
-}
-
-// float parameters that can be checked for finiteness and compared to zero
-trait FloatParams: PartialOrd + Copy {
-    fn is_finite(self) -> bool;
-    const ZERO: Self;
-}
-
-impl FloatParams for f32 {
-    #[inline]
-    fn is_finite(self) -> bool {
-        self.is_finite()
-    }
-    const ZERO: Self = 0.0;
-}
-
-impl FloatParams for f64 {
-    #[inline]
-    fn is_finite(self) -> bool {
-        self.is_finite()
-    }
-    const ZERO: Self = 0.0;
-}
-
 impl NormalSample for f64 {
     #[inline]
-    fn validate_params(mean: Self, sd: Self) -> Result<(), ParamError> {
-        validate_float_params(mean, sd)
+    fn validate_mean(mean: Self) -> Result<(), ParamError> {
+        if mean.is_finite() { Ok(()) } else { Err(ParamError::NotFinite) }
     }
 
     #[inline]
-    fn next(mean: Self, sd: Self, tab: &Tables, state: &mut RandomState) -> Self {
-        mean + sd * next_std(tab, state)
+    fn validate_scale(sd: Self) -> Result<(), ParamError> {
+        if !sd.is_finite() {
+            Err(ParamError::NotFinite)
+        } else if sd < 0.0 {
+            Err(ParamError::NegativeScale)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[inline]
+    fn from_std_f64(z: f64, mean: f64, sd: f64) -> Self {
+        mean + sd * z
+    }
+
+    #[inline]
+    fn as_f64(self) -> f64 {
+        self
     }
 }
 
 impl NormalSample for f32 {
     #[inline]
-    fn validate_params(mean: Self, sd: Self) -> Result<(), ParamError> {
-        validate_float_params(mean, sd)
+    fn validate_mean(mean: Self) -> Result<(), ParamError> {
+        if mean.is_finite() { Ok(()) } else { Err(ParamError::NotFinite) }
     }
 
     #[inline]
-    fn next(mean: Self, sd: Self, tab: &Tables, state: &mut RandomState) -> Self {
+    fn validate_scale(sd: Self) -> Result<(), ParamError> {
+        if !sd.is_finite() {
+            Err(ParamError::NotFinite)
+        } else if sd < 0.0 {
+            Err(ParamError::NegativeScale)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[inline]
+    fn from_std_f64(z: f64, mean: f64, sd: f64) -> Self {
         // reuse the f64 ziggurat, then cast the final value
-        (mean as f64 + sd as f64 * next_std(tab, state)) as f32
+        (mean + sd * z) as f32
+    }
+
+    #[inline]
+    fn as_f64(self) -> f64 {
+        self as f64
     }
 }
 
@@ -332,32 +380,57 @@ fn round_u64(x: f64) -> u64 {
 
 impl NormalSample for u32 {
     #[inline]
-    fn validate_params(_mean: Self, _sd: Self) -> Result<(), ParamError> {
+    fn validate_mean(_mean: Self) -> Result<(), ParamError> {
         Ok(())
     }
 
     #[inline]
-    fn next(mean: Self, sd: Self, tab: &Tables, state: &mut RandomState) -> Self {
+    fn validate_scale(_sd: Self) -> Result<(), ParamError> {
+        Ok(())
+    }
+
+    #[inline]
+    fn from_std_f64(z: f64, mean: f64, sd: f64) -> Self {
         // values above 2^51 saturate u32, so the magic rounding is enough
-        round_away(mean as f64 + sd as f64 * next_std(tab, state)) as u32
+        round_away(mean + sd * z) as u32
+    }
+
+    #[inline]
+    fn as_f64(self) -> f64 {
+        self as f64
     }
 }
 
 impl NormalSample for u64 {
     #[inline]
-    fn validate_params(_mean: Self, _sd: Self) -> Result<(), ParamError> {
+    fn validate_mean(_mean: Self) -> Result<(), ParamError> {
         Ok(())
     }
 
     #[inline]
-    fn next(mean: Self, sd: Self, tab: &Tables, state: &mut RandomState) -> Self {
-        round_u64(mean as f64 + sd as f64 * next_std(tab, state))
+    fn validate_scale(_sd: Self) -> Result<(), ParamError> {
+        Ok(())
+    }
+
+    #[inline]
+    fn from_std_f64(z: f64, mean: f64, sd: f64) -> Self {
+        round_u64(mean + sd * z)
+    }
+
+    #[inline]
+    fn as_f64(self) -> f64 {
+        self as f64
     }
 }
 
 impl NormalSample for i32 {
     #[inline]
-    fn validate_params(_mean: Self, sd: Self) -> Result<(), ParamError> {
+    fn validate_mean(_mean: Self) -> Result<(), ParamError> {
+        Ok(())
+    }
+
+    #[inline]
+    fn validate_scale(sd: Self) -> Result<(), ParamError> {
         if sd < 0 {
             Err(ParamError::NegativeScale)
         } else {
@@ -366,15 +439,25 @@ impl NormalSample for i32 {
     }
 
     #[inline]
-    fn next(mean: Self, sd: Self, tab: &Tables, state: &mut RandomState) -> Self {
+    fn from_std_f64(z: f64, mean: f64, sd: f64) -> Self {
         // values above 2^51 saturate i32, so the magic rounding is enough
-        round_away(mean as f64 + sd as f64 * next_std(tab, state)) as i32
+        round_away(mean + sd * z) as i32
+    }
+
+    #[inline]
+    fn as_f64(self) -> f64 {
+        self as f64
     }
 }
 
 impl NormalSample for i64 {
     #[inline]
-    fn validate_params(_mean: Self, sd: Self) -> Result<(), ParamError> {
+    fn validate_mean(_mean: Self) -> Result<(), ParamError> {
+        Ok(())
+    }
+
+    #[inline]
+    fn validate_scale(sd: Self) -> Result<(), ParamError> {
         if sd < 0 {
             Err(ParamError::NegativeScale)
         } else {
@@ -383,8 +466,13 @@ impl NormalSample for i64 {
     }
 
     #[inline]
-    fn next(mean: Self, sd: Self, tab: &Tables, state: &mut RandomState) -> Self {
-        (mean as f64 + sd as f64 * next_std(tab, state)).round() as i64
+    fn from_std_f64(z: f64, mean: f64, sd: f64) -> Self {
+        (mean + sd * z).round() as i64
+    }
+
+    #[inline]
+    fn as_f64(self) -> f64 {
+        self as f64
     }
 }
 

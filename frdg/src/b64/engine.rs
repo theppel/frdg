@@ -121,6 +121,52 @@ pub fn next_b64 (state: &mut RandomState) -> u64 {
     result
 }
 
+/// Advances the state as if `next_b64` had been called 2^128 times
+///
+/// This allows a single generator to be split into non-overlapping subsequences
+/// by jumping ahead between them.
+///
+/// # Examples:
+///
+/// ```
+/// use frdg::b64::engine::{RandomState, jump, next_b64};
+///
+/// let mut state = RandomState::from_seed(42);
+/// let mut jumped = state.clone();
+///
+/// jump(&mut jumped);
+///
+/// assert_ne!(state, jumped);
+/// assert!(next_b64(&mut state) != next_b64(&mut jumped));
+/// ```
+pub fn jump (state:&mut RandomState) {
+    // polynomial used by the reference xoshiro256++ jump function
+    const JUMP:[u64; 4] = [
+        0x180ec6d33cfd0aba,
+        0xd5a61266f0c9392c,
+        0xa9582618e03fc9aa,
+        0x39abdc4529b1661c
+    ];
+
+    // keep the intermediate state in a local so the original is only updated once
+    let mut local = state.clone();
+    let mut jumped = [0u64; 4];
+
+    for word in JUMP {
+        for bit in 0..64 {
+            if word & (1u64 << bit) != 0 {
+                jumped[0] ^= local.state[0];
+                jumped[1] ^= local.state[1];
+                jumped[2] ^= local.state[2];
+                jumped[3] ^= local.state[3];
+            }
+            next_b64(&mut local);
+        }
+    }
+
+    state.state = jumped;
+}
+
 /// Returns a vector of u64 with no minimum or maximum
 /// 
 /// **Note 1**: If you want to have a range, or get a different type, use frdg::b64::uniform::uniform::<T>()
@@ -210,5 +256,25 @@ mod tests {
 
         assert_eq!(values, buffer);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn jump_matches_reference() {
+        let mut state = RandomState::from_seed(42);
+        jump(&mut state);
+
+        assert_eq!(state.state, [
+            9328193999328548533,
+            7232381093710323886,
+            17615662993374980140,
+            2563666913258560417
+        ]);
+
+        assert_eq!(random(4, &mut state), [
+            13886555598616206053,
+            6751983904886340403,
+            635420893945114766,
+            15945997345469317965
+        ]);
     }
 }
